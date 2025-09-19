@@ -1,0 +1,67 @@
+-- Write this code into your terminal after finishing writing the code into Neon.
+0. Clean and process the csv file
+
+1. Connect to Neon
+psql 'postgresql://neondb_owner:****************@ep-steep-tooth-a12apibc-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require'
+
+2. Clean the staging table
+TRUNCATE artifact_staging;
+
+3. Load the CSV into staging
+\copy artifact_staging FROM '/path/Map-List.csv' WITH CSV HEADER;
+
+4. Check row count in staging
+SELECT COUNT(*) FROM artifact_staging;
+
+5. Insert from staging → main artifact table
+INSERT INTO artifact (
+  ext_id,
+  display_name,
+  year,
+  category,
+  sub_category,
+  georef_status,
+  remarks,
+  manifest_url,
+  handle,
+  description
+)
+SELECT
+  id AS ext_id,
+  name AS display_name,
+  NULLIF(year, '')::INT,
+  type AS category,
+  type_detail AS sub_category,
+  CASE
+    WHEN georef ILIKE 'TRUE' THEN 'success'
+    WHEN georef ILIKE 'FALSE' THEN 'failed'
+    ELSE 'pending'
+  END::georef_status_enum,
+  check_field AS remarks,
+  manifest_url,
+  internet_archive_id AS handle,
+  note AS description
+FROM artifact_staging
+ON CONFLICT (handle) DO UPDATE
+  SET
+    ext_id = EXCLUDED.ext_id,
+    display_name = EXCLUDED.display_name,
+    year = EXCLUDED.year,
+    category = EXCLUDED.category,
+    sub_category = EXCLUDED.sub_category,
+    georef_status = EXCLUDED.georef_status,
+    remarks = EXCLUDED.remarks,
+    manifest_url = EXCLUDED.manifest_url,
+    description = EXCLUDED.description,
+    updated_at = NOW();
+
+6. Verify total rows
+SELECT COUNT(*) FROM artifact;
+
+7. Check status distribution
+SELECT georef_status, COUNT(*) 
+FROM artifact
+GROUP BY georef_status;
+
+8. Drop after migration
+DROP TABLE artifact_staging;
